@@ -31,7 +31,7 @@ jobs:
             -project LOCKIN.xcodeproj \
             -scheme LOCKIN \
             -configuration Sideload \
-            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             -skipMacroValidation \
             -skipPackagePluginValidation \
