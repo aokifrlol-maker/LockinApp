@@ -182,7 +182,7 @@ final class FocusTimerEngine: ObservableObject {
         }
     }
 
-    static func calculateCreditsEarned(completedSeconds: Int) -> Int {
+    nonisolated static func calculateCreditsEarned(completedSeconds: Int) -> Int {
         // 30 minutes of studying = 10 credits (proportional down to 5-min minimum)
         guard completedSeconds >= 300 else { return 0 }
         return max(2, Int(round(Double(completedSeconds) / 180.0)))

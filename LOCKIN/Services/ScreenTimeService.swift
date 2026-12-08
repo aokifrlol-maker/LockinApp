@@ -29,7 +29,7 @@ final class ScreenTimeService: ObservableObject {
     }
 
     /// Essential safety & accessibility apps that LOCKIN will never block under any mode.
-    static let permanentlyExcludedSafetyApps: [String] = [
+    nonisolated static let permanentlyExcludedSafetyApps: [String] = [
         "Phone & Emergency (911/112)",
         "Messages (ICE Contacts)",
         "Apple Health & Medical ID",
