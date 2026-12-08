@@ -1,0 +1,131 @@
+name: LOCKIN
+options:
+  bundleIdPrefix: app.lockin
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+configs:
+  Debug: debug
+  Release: release
+  Sideload: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+  configs:
+    Sideload:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LOCKIN_SIDELOAD"
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGNING_REQUIRED: NO
+
+targets:
+  LOCKIN:
+    type: application
+    platform: iOS
+    sources:
+      - path: LOCKIN
+        excludes:
+          - "**/*.plist"
+          - "**/*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline
+        INFOPLIST_FILE: LOCKIN/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: YES
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN.entitlements
+        Sideload:
+          CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN-Sideload.entitlements
+    dependencies:
+      - target: LOCKINWidgets
+        embed: true
+        codeSign: false
+    scheme:
+      testTargets:
+        - LOCKINTests
+
+  LOCKINWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LOCKINWidgets
+        excludes:
+          - "**/*.plist"
+      - path: LOCKIN/Models/SharedActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline.widgets
+        INFOPLIST_FILE: Extensions/LOCKINWidgets/Info.plist
+        SKIP_INSTALL: YES
+      configs:
+        Sideload:
+          CODE_SIGNING_ALLOWED: NO
+          CODE_SIGNING_REQUIRED: NO
+
+  LOCKINDeviceActivityMonitor:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LOCKINDeviceActivityMonitor
+        excludes:
+          - "**/*.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline.device-activity-monitor
+        INFOPLIST_FILE: Extensions/LOCKINDeviceActivityMonitor/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN.entitlements
+        SKIP_INSTALL: YES
+
+  LOCKINShieldConfiguration:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LOCKINShieldConfiguration
+        excludes:
+          - "**/*.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline.shield-configuration
+        INFOPLIST_FILE: Extensions/LOCKINShieldConfiguration/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN.entitlements
+        SKIP_INSTALL: YES
+
+  LOCKINShieldAction:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LOCKINShieldAction
+        excludes:
+          - "**/*.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline.shield-action
+        INFOPLIST_FILE: Extensions/LOCKINShieldAction/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN.entitlements
+        SKIP_INSTALL: YES
+
+  LOCKINTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LOCKINTests
+    dependencies:
+      - target: LOCKIN
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lockin.discipline.tests
+        GENERATE_INFOPLIST_FILE: YES

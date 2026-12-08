@@ -1,0 +1,66 @@
+name: Build LOCKIN iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-sideload-ipa:
+    name: Build Sideloadable LOCKIN.ipa (macOS + Xcode)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer 2>/dev/null || sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate LOCKIN.xcodeproj
+        run: xcodegen generate
+
+      - name: Run Unit Tests on iPhone Simulator
+        run: |
+          xcodebuild test \
+            -project LOCKIN.xcodeproj \
+            -scheme LOCKIN \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='LOCKIN_SIDELOAD' \
+            CODE_SIGN_ENTITLEMENTS='LOCKIN/LOCKIN-Sideload.entitlements'
+
+      - name: Build Unsigned iOS Device App (Sideload Configuration)
+        run: |
+          xcodebuild build \
+            -project LOCKIN.xcodeproj \
+            -scheme LOCKIN \
+            -configuration Sideload \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY=""
+
+      - name: Package LOCKIN-Sideload.ipa
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Sideload-iphoneos/LOCKIN.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../LOCKIN-Sideload.ipa Payload
+          ls -lh ../LOCKIN-Sideload.ipa
+
+      - name: Upload LOCKIN-Sideload.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOCKIN-Sideload-IPA
+          path: build/LOCKIN-Sideload.ipa
+          retention-days: 30
