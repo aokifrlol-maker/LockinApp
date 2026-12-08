@@ -24,6 +24,7 @@ settings:
   configs:
     Sideload:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LOCKIN_SIDELOAD"
+      ENABLE_TESTABILITY: YES
       CODE_SIGNING_ALLOWED: NO
       CODE_SIGNING_REQUIRED: NO
 
