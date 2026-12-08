@@ -12,12 +12,14 @@ struct FocusHubView: View {
     @ObservedObject private var timerEngine = FocusTimerEngine.shared
     @ObservedObject private var ambientEngine = AmbientSoundEngine.shared
     @ObservedObject private var screenTime = ScreenTimeService.shared
+    @ObservedObject private var gate = AppGateEngine.shared
 
     @State private var selectedDuration: Int = 25
     @State private var selectedMode: StudySessionMode = .deepWork
     @State private var objectiveText: String = ""
     @State private var strictModeToggle: Bool = false
     @State private var showBlockingSheet = false
+    @State private var showShortcutsSetup = false
     @State private var showEmergencyConfirm = false
     @State private var activeShieldRule: BlockingRule?
 
@@ -56,6 +58,9 @@ struct FocusHubView: View {
             }
             .sheet(isPresented: $showBlockingSheet) {
                 AppBlockingView()
+            }
+            .sheet(isPresented: $showShortcutsSetup) {
+                ShortcutsSetupView()
             }
             .sheet(item: $activeShieldRule) { rule in
                 DoomscrollShieldView(rule: rule)
@@ -274,45 +279,78 @@ struct FocusHubView: View {
 
     private var appGuardrailsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LockinSectionHeader(title: "Guarded Apps & Exercise-to-Unlock", trailingTitle: "Configure") {
-                showBlockingSheet = true
+            LockinSectionHeader(title: "Push-Up App Lock (10=30m • 20=1h • 40=2h)", trailingTitle: "Auto-Lock Setup") {
+                showShortcutsSetup = true
             }
             LockinCard {
-                if blockingRules.isEmpty {
-                    LockinEmptyStateView(
-                        icon: "lock.shield",
-                        title: "No guarded apps yet",
-                        message: "Configure distracting apps to require push-ups, squats, or an intentional-use check before opening.",
-                        actionTitle: "Configure Shield"
-                    ) {
-                        showBlockingSheet = true
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(
+                                gate.shortcutsConfigured ? "iOS Auto-Lock Active" : "Set Up Real Auto-Lock",
+                                systemImage: gate.shortcutsConfigured ? "lock.shield.fill" : "exclamationmark.shield.fill"
+                            )
+                            .font(.headline)
+                            .foregroundStyle(gate.shortcutsConfigured ? LockinTheme.bodyGreen : LockinTheme.alertRed)
+                            Text("10 push-ups = 30m • 20 = 1h • 40 = 2h. Intercepts Instagram, TikTok, Games automatically via Shortcuts.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
-                } else {
-                    VStack(spacing: 12) {
+
+                    HStack(spacing: 10) {
+                        Button("Setup Auto-Lock") {
+                            showShortcutsSetup = true
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(LockinTheme.mindBlue)
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+
+                        Button("Open Push-Up Gate") {
+                            gate.pendingBlockedApp = blockingRules.first?.appName ?? "Instagram"
+                            gate.isGatePresented = true
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(LockinTheme.bodyGreen.opacity(0.2))
+                        .foregroundStyle(LockinTheme.bodyGreen)
+                        .clipShape(Capsule())
+
+                        if gate.remainingSeconds(for: "Instagram") > 0 {
+                            Button("Re-Lock Now") {
+                                gate.revokeAllUnlocks()
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(LockinTheme.alertRed)
+                        }
+                    }
+
+                    if !blockingRules.isEmpty {
+                        Divider()
                         ForEach(blockingRules) { rule in
+                            let rem = gate.remainingSeconds(for: rule.appName)
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(rule.appName)
                                         .font(.subheadline.weight(.semibold))
-                                    if rule.isCurrentlyTemporarilyUnlocked, let until = rule.unlockedUntil {
-                                        Text("Unlocked until \(until.formatted(date: .omitted, time: .shortened))")
-                                            .font(.caption)
-                                            .foregroundStyle(LockinTheme.bodyGreen)
-                                    } else {
-                                        Text("\(rule.targetReps) \(rule.exerciseType.rawValue) → \(rule.unlockMinutes) min")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                                    Text(rem > 0 ? "Unlocked: \(rem / 60)m \(rem % 60)s left" : "Locked — 10 / 20 / 40 push-ups required")
+                                        .font(.caption)
+                                        .foregroundStyle(rem > 0 ? LockinTheme.bodyGreen : LockinTheme.alertRed)
                                 }
                                 Spacer()
-                                Button(rule.isCurrentlyTemporarilyUnlocked ? "Unlocked" : "Open Shield") {
-                                    activeShieldRule = rule
+                                Button(rem > 0 ? "Open" : "Unlock") {
+                                    _ = gate.interceptAppLaunch(appName: rule.appName)
                                 }
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(rule.isCurrentlyTemporarilyUnlocked ? LockinTheme.bodyGreen.opacity(0.18) : LockinTheme.mindBlue.opacity(0.18))
-                                .foregroundStyle(rule.isCurrentlyTemporarilyUnlocked ? LockinTheme.bodyGreen : LockinTheme.mindBlue)
+                                .background((rem > 0 ? LockinTheme.bodyGreen : LockinTheme.mindBlue).opacity(0.18))
+                                .foregroundStyle(rem > 0 ? LockinTheme.bodyGreen : LockinTheme.mindBlue)
                                 .clipShape(Capsule())
                             }
                             if rule.id != blockingRules.last?.id { Divider() }

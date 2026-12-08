@@ -6,6 +6,11 @@ options:
   xcodeVersion: "16.0"
   generateEmptyDirectories: true
 
+packages:
+  LLM:
+    url: https://github.com/eastriverlee/LLM.swift
+    exactVersion: 3.0.3
+
 configs:
   Debug: debug
   Release: release
@@ -52,6 +57,7 @@ targets:
         Sideload:
           CODE_SIGN_ENTITLEMENTS: LOCKIN/LOCKIN-Sideload.entitlements
     dependencies:
+      - package: LLM
       - target: LOCKINWidgets
         embed: true
         codeSign: false

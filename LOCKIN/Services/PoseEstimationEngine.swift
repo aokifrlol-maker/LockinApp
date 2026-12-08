@@ -15,7 +15,7 @@ struct SkeletonBone: Identifiable {
     let end: CGPoint
 }
 
-/// Pure geometric rep & form classifier — also unit-testable without a camera.
+/// Pure geometric anti-cheat rep & form classifier — also unit-testable without a camera.
 struct RepClassifier {
     enum Phase { case neutral, eccentric }
 
@@ -24,6 +24,10 @@ struct RepClassifier {
     private(set) var incompleteReps: Int = 0
     private(set) var formScores: [Double] = []
     private var reachedPartialDepth: Bool = false
+    private var lastRepTimestamp: TimeInterval = 0
+
+    /// Minimum seconds between two counted reps to block jitter or shaking the phone.
+    var minRepCadenceSeconds: TimeInterval = 0.65
 
     var averageFormScore: Double {
         guard !formScores.isEmpty else { return 1.0 }
@@ -41,28 +45,38 @@ struct RepClassifier {
         return acos(cosine) * 180.0 / .pi
     }
 
-    mutating func processAngle(_ angle: Double, downThreshold: Double, upThreshold: Double, partialThreshold: Double) -> (didCompleteRep: Bool, feedback: String) {
+    mutating func processAngle(
+        _ angle: Double,
+        downThreshold: Double,
+        upThreshold: Double,
+        partialThreshold: Double,
+        timestamp: TimeInterval = Date().timeIntervalSinceReferenceDate
+    ) -> (didCompleteRep: Bool, feedback: String) {
         switch phase {
         case .neutral:
             if angle <= downThreshold {
                 phase = .eccentric
                 reachedPartialDepth = false
-                return (false, "Good depth — drive back up")
+                return (false, "DEPTH HIT — PUSH TO LOCKOUT")
             } else if angle < partialThreshold {
                 reachedPartialDepth = true
-                return (false, "Go slightly deeper for a full rep")
+                return (false, "GET LOWER — CHEST TOWARD FLOOR")
             }
-            return (false, "Ready — controlled range of motion")
+            return (false, "READY — DROP DOWN WITH CONTROL")
 
         case .eccentric:
             if angle >= upThreshold {
                 phase = .neutral
+                if lastRepTimestamp > 0 && (timestamp - lastRepTimestamp) < minRepCadenceSeconds {
+                    return (false, "TOO FAST — CONTROL EACH REP")
+                }
+                lastRepTimestamp = timestamp
                 validReps += 1
-                let quality = min(1.0, max(0.75, (upThreshold - downThreshold) / 65.0))
+                let quality = min(1.0, max(0.78, (upThreshold - downThreshold) / 65.0))
                 formScores.append(quality)
-                return (true, "Clean rep #\(validReps)")
+                return (true, "REP #\(validReps) VERIFIED")
             }
-            return (false, "Extend smoothly to finish rep")
+            return (false, "LOCK OUT ARMS FULLY")
         }
     }
 
@@ -70,7 +84,7 @@ struct RepClassifier {
         if phase == .neutral && reachedPartialDepth && angle >= upThreshold {
             reachedPartialDepth = false
             incompleteReps += 1
-            return "Incomplete rep — aim for full depth"
+            return "NO REP — GO ALL THE WAY DOWN"
         }
         return nil
     }
@@ -82,8 +96,9 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
     @Published var bones: [SkeletonBone] = []
     @Published var repCount: Int = 0
     @Published var incompleteCount: Int = 0
-    @Published var formFeedback: String = "Position yourself in frame"
+    @Published var formFeedback: String = "Place phone on floor angled at your body"
     @Published var isUserInFrame: Bool = false
+    @Published var depthProgress: Double = 0.0 // 0 = arms straight, 1 = full push-up depth
     @Published var averageFormScore: Double = 1.0
     @Published var isSessionRunning: Bool = false
 
@@ -112,7 +127,10 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
         DispatchQueue.main.async {
             self.repCount = 0
             self.incompleteCount = 0
-            self.formFeedback = "Step into frame — processed 100% locally"
+            self.depthProgress = 0
+            self.formFeedback = exercise == .pushups
+                ? "Prop phone up so your shoulders, arms & hips are visible"
+                : "Step into frame — processed 100% locally"
         }
     }
 
@@ -188,8 +206,7 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
         var newJoints: [SkeletonJoint] = []
         var pointMap: [VNHumanBodyPoseObservation.JointName: CGPoint] = [:]
 
-        for (name, point) in recognized where point.confidence > 0.3 {
-            // Vision normalized coordinates have bottom-left origin; mirror X for front camera
+        for (name, point) in recognized where point.confidence > 0.35 {
             let uiPoint = CGPoint(x: 1.0 - point.location.x, y: 1.0 - point.location.y)
             pointMap[name] = uiPoint
             newJoints.append(SkeletonJoint(id: name.rawValue.rawValue, point: uiPoint))
@@ -200,18 +217,35 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
             return SkeletonBone(id: "\(pair.0.rawValue.rawValue)-\(pair.1.rawValue.rawValue)", start: a, end: b)
         }
 
-        let inFrame = pointMap.count >= 5
-        var feedback = inFrame ? "Tracking body posture" : "Step back so your full upper/lower body is visible"
+        // Strict anti-cheat frame check for push-ups: requires shoulder + elbow + wrist + hip visible
+        let hasArmAndTorso: Bool = {
+            let leftOk = pointMap[.leftShoulder] != nil && pointMap[.leftElbow] != nil && pointMap[.leftWrist] != nil
+            let rightOk = pointMap[.rightShoulder] != nil && pointMap[.rightElbow] != nil && pointMap[.rightWrist] != nil
+            let hipOk = pointMap[.leftHip] != nil || pointMap[.rightHip] != nil
+            return (leftOk || rightOk) && hipOk
+        }()
+
+        let inFrame = exerciseType == .pushups ? hasArmAndTorso : (pointMap.count >= 5)
+        var feedback = inFrame ? "Tracking body posture" : "Show shoulders, arms & hips in frame (no head-nods)"
         var didScoreRep = false
+        var computedDepth: Double = 0
 
         if inFrame {
             switch exerciseType {
             case .pushups:
-                if let s = pointMap[.leftShoulder] ?? pointMap[.rightShoulder],
-                   let e = pointMap[.leftElbow] ?? pointMap[.rightElbow],
-                   let w = pointMap[.leftWrist] ?? pointMap[.rightWrist] {
-                    let angle = RepClassifier.angleDegrees(a: s, b: e, c: w)
-                    let res = classifier.processAngle(angle, downThreshold: 98, upThreshold: 152, partialThreshold: 125)
+                let leftTriplet: (CGPoint, CGPoint, CGPoint)? = {
+                    guard let s = pointMap[.leftShoulder], let e = pointMap[.leftElbow], let w = pointMap[.leftWrist] else { return nil }
+                    return (s, e, w)
+                }()
+                let rightTriplet: (CGPoint, CGPoint, CGPoint)? = {
+                    guard let s = pointMap[.rightShoulder], let e = pointMap[.rightElbow], let w = pointMap[.rightWrist] else { return nil }
+                    return (s, e, w)
+                }()
+
+                if let t = leftTriplet ?? rightTriplet {
+                    let angle = RepClassifier.angleDegrees(a: t.0, b: t.1, c: t.2)
+                    computedDepth = min(1.0, max(0.0, (160.0 - angle) / (160.0 - 95.0)))
+                    let res = classifier.processAngle(angle, downThreshold: 95, upThreshold: 152, partialThreshold: 125)
                     didScoreRep = res.didCompleteRep
                     feedback = classifier.registerAbortedPartialIfNeeded(angle: angle, upThreshold: 152) ?? res.feedback
                 }
@@ -220,6 +254,7 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
                    let k = pointMap[.leftKnee] ?? pointMap[.rightKnee],
                    let a = pointMap[.leftAnkle] ?? pointMap[.rightAnkle] {
                     let angle = RepClassifier.angleDegrees(a: h, b: k, c: a)
+                    computedDepth = min(1.0, max(0.0, (160.0 - angle) / (160.0 - 100.0)))
                     let res = classifier.processAngle(angle, downThreshold: 102, upThreshold: 156, partialThreshold: 128)
                     didScoreRep = res.didCompleteRep
                     feedback = classifier.registerAbortedPartialIfNeeded(angle: angle, upThreshold: 156) ?? res.feedback
@@ -267,12 +302,13 @@ final class PoseEstimationEngine: NSObject, ObservableObject {
             self.joints = newJoints
             self.bones = newBones
             self.isUserInFrame = inFrame
+            self.depthProgress = computedDepth
             self.repCount = self.classifier.validReps
             self.incompleteCount = self.classifier.incompleteReps
             self.averageFormScore = self.classifier.averageFormScore
             self.formFeedback = feedback
             if didScoreRep {
-                LockinHaptics.light()
+                LockinHaptics.medium()
                 AudioServicesPlaySystemSound(1104)
             }
         }
@@ -292,7 +328,8 @@ extension PoseEstimationEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
                 self.isUserInFrame = false
                 self.joints = []
                 self.bones = []
-                self.formFeedback = "No person detected — step into camera view"
+                self.depthProgress = 0
+                self.formFeedback = "Step back — full upper body & hips must be visible"
             }
         }
     }

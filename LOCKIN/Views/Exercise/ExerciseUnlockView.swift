@@ -19,6 +19,147 @@ struct CameraPreviewRepresentable: UIViewRepresentable {
     }
 }
 
+/// Full-screen, zero-loophole Push-Up Gate shown automatically whenever a guarded app is opened with 0:00 time left.
+struct PushupGateView: View {
+    @Environment(\.modelContext) private var modelContext
+    @ObservedObject private var gate = AppGateEngine.shared
+    @ObservedObject private var timerEngine = FocusTimerEngine.shared
+
+    let blockedAppName: String
+
+    @State private var selectedTier: PushupUnlockTier = .thirtyMinutes
+    @State private var showCamera = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 24) {
+                Spacer()
+
+                Image(systemName: timerEngine.isActive ? "lock.fill" : "figure.strengthtraining.traditional")
+                    .font(.system(size: 56, weight: .semibold))
+                    .foregroundStyle(timerEngine.isActive ? LockinTheme.alertRed : LockinTheme.bodyGreen)
+
+                VStack(spacing: 8) {
+                    Text(timerEngine.isActive ? "HARD LOCKED" : "EARN YOUR SCREEN TIME")
+                        .font(.caption.weight(.bold))
+                        .tracking(2.0)
+                        .foregroundStyle(timerEngine.isActive ? LockinTheme.alertRed : LockinTheme.bodyGreen)
+
+                    Text("\(blockedAppName) is Locked")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+
+                    Text(timerEngine.isActive
+                         ? "Focus Session active (\(timerEngine.formattedRemaining) left). Push-up unlocks are disabled until you finish."
+                         : "Pick how much time you want, then drop down and complete real push-ups in front of the camera. No skips.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                if !timerEngine.isActive {
+                    // Exact Push-Up Pricing Tiers: 10 = 30m, 20 = 1h, 40 = 2h
+                    VStack(spacing: 10) {
+                        ForEach(PushupUnlockTier.allCases) { tier in
+                            let isSelected = selectedTier == tier
+                            Button {
+                                LockinHaptics.light()
+                                selectedTier = tier
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(tier.pushupsRequired) Push-Ups")
+                                            .font(.headline)
+                                            .foregroundStyle(.white)
+                                        Text("Verified by Apple Vision camera")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(tier.durationLabel)
+                                        .font(.title3.bold())
+                                        .foregroundStyle(isSelected ? LockinTheme.bodyGreen : .white)
+                                }
+                                .padding(16)
+                                .background(isSelected ? LockinTheme.bodyGreen.opacity(0.18) : Color(red: 28/255, green: 28/255, blue: 30/255))
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(isSelected ? LockinTheme.bodyGreen : Color.white.opacity(0.08), lineWidth: isSelected ? 1.8 : 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                    LockinPrimaryButton(
+                        title: "Start \(selectedTier.pushupsRequired) Push-Ups for \(selectedTier.durationLabel)",
+                        systemImage: "camera.viewfinder",
+                        tint: LockinTheme.bodyGreen
+                    ) {
+                        showCamera = true
+                    }
+                    .padding(.horizontal, 20)
+                }
+
+                Button("Give Up & Stay Off \(blockedAppName)") {
+                    modelContext.insert(
+                        InterventionLog(
+                            appName: blockedAppName,
+                            triggerReason: "Refused push-ups at gate",
+                            outcome: "resisted",
+                            estimatedMinutesReclaimed: 20
+                        )
+                    )
+                    try? modelContext.save()
+                    gate.isGatePresented = false
+                    gate.pendingBlockedApp = nil
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 20)
+
+                Spacer()
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            ExerciseUnlockView(
+                exerciseType: .pushups,
+                targetReps: selectedTier.pushupsRequired,
+                unlockAppName: blockedAppName,
+                unlockMinutes: selectedTier.unlockMinutes,
+                allowSkipEscapeHatch: false
+            ) { reps, form in
+                modelContext.insert(
+                    WorkoutLog(
+                        title: "Push-Ups (\(blockedAppName))",
+                        category: "Push-Up Gate",
+                        durationMinutes: max(1, reps / 10),
+                        totalReps: reps,
+                        formScore: form,
+                        source: "exercise_unlock"
+                    )
+                )
+                modelContext.insert(
+                    InterventionLog(
+                        appName: blockedAppName,
+                        triggerReason: "Completed \(reps) push-ups",
+                        outcome: "exercise_unlocked",
+                        estimatedMinutesReclaimed: 10
+                    )
+                )
+                try? modelContext.save()
+                gate.grantUnlock(for: blockedAppName, tier: selectedTier, completedPushups: reps)
+            }
+        }
+    }
+}
+
 struct ExerciseUnlockView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var poseEngine = PoseEstimationEngine()
@@ -27,10 +168,10 @@ struct ExerciseUnlockView: View {
     let targetReps: Int
     let unlockAppName: String
     let unlockMinutes: Int
+    var allowSkipEscapeHatch: Bool = false
     let onUnlocked: (Int, Double) -> Void
 
     @State private var activeExercise: ExerciseType
-    @State private var showInjuryAlternative = false
     @State private var didComplete = false
 
     init(
@@ -38,12 +179,14 @@ struct ExerciseUnlockView: View {
         targetReps: Int,
         unlockAppName: String,
         unlockMinutes: Int,
+        allowSkipEscapeHatch: Bool = false,
         onUnlocked: @escaping (Int, Double) -> Void
     ) {
         self.exerciseType = exerciseType
         self.targetReps = targetReps
         self.unlockAppName = unlockAppName
         self.unlockMinutes = unlockMinutes
+        self.allowSkipEscapeHatch = allowSkipEscapeHatch
         self.onUnlocked = onUnlocked
         self._activeExercise = State(initialValue: exerciseType)
     }
@@ -62,7 +205,7 @@ struct ExerciseUnlockView: View {
                         var path = Path()
                         path.move(to: CGPoint(x: bone.start.x * size.width, y: bone.start.y * size.height))
                         path.addLine(to: CGPoint(x: bone.end.x * size.width, y: bone.end.y * size.height))
-                        context.stroke(path, with: .color(LockinTheme.bodyGreen.opacity(0.85)), lineWidth: 3)
+                        context.stroke(path, with: .color(LockinTheme.bodyGreen.opacity(0.9)), lineWidth: 3.5)
                     }
                     for joint in poseEngine.joints {
                         let rect = CGRect(
@@ -79,7 +222,6 @@ struct ExerciseUnlockView: View {
                 cameraUnavailableState
             }
 
-            // Top & Bottom Apple-style Translucent HUD
             VStack {
                 topHUD
                 Spacer()
@@ -103,18 +245,15 @@ struct ExerciseUnlockView: View {
                 dismiss()
             }
         }
-        .sheet(isPresented: $showInjuryAlternative) {
-            accessibleAlternativeSheet
-        }
     }
 
     private var topHUD: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("UNLOCK \(unlockAppName.uppercased()) FOR \(unlockMinutes)M")
+                Text(unlockMinutes > 0 ? "UNLOCK \(unlockAppName.uppercased()) • \(unlockMinutes)M" : "VISION WORKOUT")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(LockinTheme.bodyGreen)
-                Text(activeExercise.rawValue)
+                Text("\(targetReps) \(activeExercise.rawValue)")
                     .font(.title3.bold())
                     .foregroundStyle(.white)
             }
@@ -123,9 +262,13 @@ struct ExerciseUnlockView: View {
                 poseEngine.stop()
                 dismiss()
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2)
+                Text("Cancel")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.15))
+                    .clipShape(Capsule())
             }
         }
         .padding(16)
@@ -136,36 +279,31 @@ struct ExerciseUnlockView: View {
         VStack(spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(poseEngine.repCount)")
-                    .font(.system(size: 56, weight: .bold, design: .rounded))
+                    .font(.system(size: 62, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                Text("/ \(targetReps) \(activeExercise.isTimedHold ? "sec" : "reps")")
-                    .font(.title3.weight(.semibold))
+                Text("/ \(targetReps)")
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.75))
                 Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Label(poseEngine.isUserInFrame ? "In Frame" : "Out of Frame", systemImage: poseEngine.isUserInFrame ? "person.fill.checkmark" : "person.fill.questionmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(poseEngine.isUserInFrame ? LockinTheme.bodyGreen : LockinTheme.disciplineAmber)
-                    Text("On-Device Vision • Not Recorded")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.65))
+                VStack(alignment: .trailing, spacing: 4) {
+                    Label(poseEngine.isUserInFrame ? "BODY LOCKED" : "OUT OF FRAME",
+                          systemImage: poseEngine.isUserInFrame ? "person.fill.checkmark" : "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(poseEngine.isUserInFrame ? LockinTheme.bodyGreen : LockinTheme.alertRed)
+                    Text("Depth: \(Int(poseEngine.depthProgress * 100))%")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
                 }
             }
 
-            ProgressView(value: Double(min(poseEngine.repCount, targetReps)), total: Double(max(targetReps, 1)))
-                .tint(LockinTheme.bodyGreen)
-
-            HStack {
+            // Live depth meter so user sees exactly how low to go
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: poseEngine.depthProgress, total: 1.0)
+                    .tint(poseEngine.depthProgress >= 0.95 ? LockinTheme.bodyGreen : LockinTheme.mindBlue)
                 Text(poseEngine.formFeedback)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
-                Spacer()
-                Button("Injured / Seated?") {
-                    showInjuryAlternative = true
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(LockinTheme.calmTeal)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(poseEngine.isUserInFrame ? .white : LockinTheme.disciplineAmber)
             }
         }
         .padding(18)
@@ -177,54 +315,22 @@ struct ExerciseUnlockView: View {
             Image(systemName: "camera.viewfinder")
                 .font(.system(size: 48, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Camera Access Needed for Pose Tracking")
+            Text("Camera Required to Verify Push-Ups")
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("LOCKIN processes body pose 100% locally on your iPhone using Apple Vision. Video is never saved or uploaded.")
+            Text("Enable Camera access in iOS Settings → LOCKIN. Video is processed 100% on-device and never recorded.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
-            Button("Open Accessible Non-Camera Alternative") {
-                showInjuryAlternative = true
+            Button("Open iOS Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(LockinTheme.calmTeal)
-            .padding(.top, 8)
-        }
-    }
-
-    private var accessibleAlternativeSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Safety First")
-                    .font(.title2.bold())
-                Text("Never exercise through pain, injury, or exhaustion. Switch to an accessible seated exercise or complete a mindful non-physical check-in.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                LockinPrimaryButton(title: "Switch to Seated Arm Raises", systemImage: "figure.roll", tint: LockinTheme.mindBlue) {
-                    activeExercise = .seatedArmRaises
-                    poseEngine.configure(exercise: .seatedArmRaises)
-                    showInjuryAlternative = false
-                }
-
-                LockinPrimaryButton(title: "Complete Non-Physical Mindful Unlock", systemImage: "wind", tint: LockinTheme.bodyGreen) {
-                    showInjuryAlternative = false
-                    poseEngine.stop()
-                    onUnlocked(0, 1.0)
-                    dismiss()
-                }
-                Spacer()
-            }
-            .padding(24)
-            .navigationTitle("Accessible Options")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { showInjuryAlternative = false }
-                }
-            }
+            .foregroundStyle(LockinTheme.mindBlue)
         }
     }
 }

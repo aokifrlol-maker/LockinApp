@@ -55,10 +55,13 @@ struct YouHubView: View {
                             NavigationLink {
                                 AICoachView()
                             } label: {
-                                menuRow(icon: "bubble.left.and.text.bubble.right.fill", color: LockinTheme.calmTeal, title: "AI Discipline Coach", subtitle: "Personalized guidance & recovery")
+                                menuRow(icon: "cpu.fill", color: LockinTheme.calmTeal, title: "On-Device Local AI Coach", subtitle: "Real local LLM • Free & offline")
                             }
                         }
                     }
+
+                    // On-Device Local AI Model Manager
+                    LocalAISetupCard()
 
                     // Focus Credits Economy
                     LockinCard {

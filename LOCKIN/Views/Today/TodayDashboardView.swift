@@ -15,6 +15,9 @@ struct TodayDashboardView: View {
 
     @ObservedObject private var timerEngine = FocusTimerEngine.shared
     @ObservedObject private var screenTime = ScreenTimeService.shared
+    @ObservedObject private var gate = AppGateEngine.shared
+
+    @State private var showShortcutsSetup = false
 
     let onOpenFocusTab: () -> Void
     let onOpenPlanner: () -> Void
@@ -137,6 +140,9 @@ struct TodayDashboardView: View {
                     // Key Metrics Row (Measured + Estimated clearly separated)
                     metricsStrip
 
+                    // Push-Up Auto-Lock Enforcement Banner
+                    pushupEnforcementBanner
+
                     // Upcoming Deadlines
                     deadlinesCard
 
@@ -148,6 +154,49 @@ struct TodayDashboardView: View {
             }
             .background(LockinTheme.background(colorScheme).ignoresSafeArea())
             .navigationBarHidden(true)
+            .sheet(isPresented: $showShortcutsSetup) {
+                ShortcutsSetupView()
+            }
+        }
+    }
+
+    private var pushupEnforcementBanner: some View {
+        LockinCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Push-Up App Lock", systemImage: "figure.strengthtraining.traditional")
+                        .font(.headline)
+                        .foregroundStyle(LockinTheme.bodyGreen)
+                    Spacer()
+                    Button(gate.shortcutsConfigured ? "Edit Setup" : "Set Up Now") {
+                        showShortcutsSetup = true
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(LockinTheme.mindBlue)
+                }
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(gate.pushupsDoneToday)")
+                            .font(.title3.bold().monospacedDigit())
+                        Text("Push-Ups Earned")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider().frame(height: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(gate.blockedAttemptsToday)")
+                            .font(.title3.bold().monospacedDigit())
+                            .foregroundStyle(gate.blockedAttemptsToday > 0 ? LockinTheme.alertRed : .primary)
+                        Text("App Opens Caught")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("10=30m • 20=1h • 40=2h")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

@@ -7,13 +7,15 @@ struct AIStudyToolsView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @Query(sort: \FlashcardItem.nextReviewAt) private var flashcards: [FlashcardItem]
+    @ObservedObject private var llm = LocalLLMService.shared
 
     @State private var selectedTab = 0
     @State private var rawNotes = ""
     @State private var courseCode = "STUDY"
-    @State private var summaryPoints: [String] = []
+    @State private var aiSummaryOutput = ""
     @State private var feynmanTopic = ""
-    @State private var feynmanGuidance = ""
+    @State private var feynmanExplanation = ""
+    @State private var feynmanFeedback = ""
     @State private var showAnswer = false
 
     private var dueCards: [FlashcardItem] {
@@ -24,10 +26,14 @@ struct AIStudyToolsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if llm.status != .ready {
+                        LocalAISetupCard()
+                    }
+
                     Picker("Tool", selection: $selectedTab) {
-                        Text("Notes → Cards").tag(0)
-                        Text("SM-2 Review (\(dueCards.count))").tag(1)
-                        Text("Feynman").tag(2)
+                        Text("Notes → AI").tag(0)
+                        Text("SM-2 (\(dueCards.count))").tag(1)
+                        Text("Feynman Grader").tag(2)
                     }
                     .pickerStyle(.segmented)
 
@@ -42,7 +48,7 @@ struct AIStudyToolsView: View {
                 .padding(20)
             }
             .background(LockinTheme.background(colorScheme).ignoresSafeArea())
-            .navigationTitle("AI Study Lab")
+            .navigationTitle("Local AI Study Lab")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
@@ -55,9 +61,9 @@ struct AIStudyToolsView: View {
         VStack(alignment: .leading, spacing: 16) {
             LockinCard {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Paste Lecture Notes or Key Terms")
+                    Text("Paste Lecture Notes or Textbook Excerpt")
                         .font(.headline)
-                    Text("Format with \"Term: definition\" or bullet points to automatically generate active-recall flashcards and a study summary.")
+                    Text("Your on-device LLM generates real Q&A flashcards and a tight exam summary.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("Course Code (e.g., BIO 101)", text: $courseCode)
@@ -65,33 +71,29 @@ struct AIStudyToolsView: View {
                         .background(LockinTheme.elevatedSurface(colorScheme))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     TextEditor(text: $rawNotes)
-                        .frame(minHeight: 150)
+                        .frame(minHeight: 140)
                         .padding(8)
                         .background(LockinTheme.elevatedSurface(colorScheme))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                    LockinPrimaryButton(title: "Generate Flashcards & Summary", systemImage: "sparkles") {
-                        let extracted = AcademicIntelligenceEngine.extractFlashcards(from: rawNotes, courseCode: courseCode)
-                        for pair in extracted {
-                            modelContext.insert(FlashcardItem(courseCode: courseCode.uppercased(), front: pair.front, back: pair.back))
-                        }
-                        try? modelContext.save()
-                        summaryPoints = AcademicIntelligenceEngine.summarizeNotes(rawNotes)
-                        LockinHaptics.success()
+                    LockinPrimaryButton(
+                        title: llm.isGenerating ? "Generating on-device..." : "Generate AI Flashcards & Summary",
+                        systemImage: "sparkles",
+                        isDisabled: llm.status != .ready || llm.isGenerating || rawNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        runLocalStudyGeneration()
                     }
                 }
             }
 
-            if !summaryPoints.isEmpty {
+            if !aiSummaryOutput.isEmpty || llm.isGenerating {
                 LockinCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Study Summary")
+                        Text("AI Study Output")
                             .font(.headline)
-                        ForEach(summaryPoints, id: \.self) { point in
-                            Text(point)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text(llm.isGenerating ? llm.streamingReply : aiSummaryOutput)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -139,7 +141,7 @@ struct AIStudyToolsView: View {
                 LockinEmptyStateView(
                     icon: "checkmark.seal.fill",
                     title: "All reviews complete",
-                    message: "You're caught up on SM-2 spaced repetition. Paste new notes to build more cards."
+                    message: "Paste lecture notes in Notes → AI to build new SM-2 flashcards."
                 )
             }
         }
@@ -165,25 +167,73 @@ struct AIStudyToolsView: View {
 
     private var feynmanSection: some View {
         LockinCard {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Feynman Technique Coach")
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Real AI Feynman Grader")
                     .font(.headline)
-                Text("True mastery means explaining an idea simply without hiding behind jargon.")
+                Text("Explain a concept in your own words. The local AI grades your accuracy and points out exact gaps.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("Concept (e.g., Backpropagation, ATP Synthase)", text: $feynmanTopic)
+                TextField("Concept (e.g., Mitosis, Big-O Notation)", text: $feynmanTopic)
                     .padding(12)
                     .background(LockinTheme.elevatedSurface(colorScheme))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                LockinPrimaryButton(title: "Generate Active Recall Prompt", systemImage: "lightbulb.fill") {
-                    feynmanGuidance = AcademicIntelligenceEngine.feynmanPrompt(for: feynmanTopic)
+                TextEditor(text: $feynmanExplanation)
+                    .frame(minHeight: 110)
+                    .padding(8)
+                    .background(LockinTheme.elevatedSurface(colorScheme))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                LockinPrimaryButton(
+                    title: llm.isGenerating ? "Grading on-device..." : "Grade My Explanation",
+                    systemImage: "checkmark.seal.fill",
+                    isDisabled: llm.status != .ready || llm.isGenerating || feynmanTopic.isEmpty || feynmanExplanation.isEmpty
+                ) {
+                    Task {
+                        let sys = "You are a strict university tutor. Grade the student's Feynman explanation out of 10, list what they got right, and clearly correct any gaps or inaccuracies in under 120 words."
+                        let prompt = "Concept: \(feynmanTopic)\nStudent explanation: \(feynmanExplanation)"
+                        if let res = await llm.generateReply(systemPrompt: sys, userPrompt: prompt, resetHistory: true) {
+                            feynmanFeedback = res
+                        }
+                    }
                 }
-                if !feynmanGuidance.isEmpty {
-                    Text(feynmanGuidance)
+                if !feynmanFeedback.isEmpty || llm.isGenerating {
+                    Text(llm.isGenerating ? llm.streamingReply : feynmanFeedback)
                         .font(.subheadline)
                         .padding(12)
                         .background(LockinTheme.elevatedSurface(colorScheme))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
+    }
+
+    private func runLocalStudyGeneration() {
+        let notes = rawNotes
+        let code = courseCode.uppercased()
+        Task {
+            let sys = """
+            You are an academic study assistant. Given lecture notes, output 4 active-recall flashcards strictly in this format, one per line:
+            Q: <concise question> | A: <concise answer>
+            Then add a 2-sentence key takeaway.
+            """
+            if let output = await llm.generateReply(systemPrompt: sys, userPrompt: notes, resetHistory: true) {
+                aiSummaryOutput = output
+                let lines = output.components(separatedBy: .newlines)
+                var added = 0
+                for line in lines where line.contains("|") {
+                    let parts = line.components(separatedBy: "|")
+                    if parts.count >= 2 {
+                        let q = parts[0].replacingOccurrences(of: "Q:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let a = parts[1].replacingOccurrences(of: "A:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if q.count > 4 && a.count > 4 {
+                            modelContext.insert(FlashcardItem(courseCode: code, front: q, back: a))
+                            added += 1
+                        }
+                    }
+                }
+                if added > 0 {
+                    try? modelContext.save()
+                    LockinHaptics.success()
                 }
             }
         }

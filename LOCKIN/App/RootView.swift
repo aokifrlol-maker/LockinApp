@@ -6,6 +6,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query private var profiles: [UserProfile]
 
+    @ObservedObject private var gate = AppGateEngine.shared
+
     @State private var selectedTab: Int = 0
     @State private var showPlannerSheet = false
     @State private var showProcrastinationSheet = false
@@ -67,8 +69,15 @@ struct RootView: View {
             }
         }
         .preferredColorScheme((activeProfile?.prefersDarkMode ?? true) ? .dark : .light)
+        .onOpenURL { url in
+            gate.handleIncomingURL(url)
+        }
+        .fullScreenCover(isPresented: $gate.isGatePresented) {
+            PushupGateView(blockedAppName: gate.pendingBlockedApp ?? "Distracting App")
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                gate.resetDailyCountersIfNeeded()
                 FocusTimerEngine.shared.handleAppBecameActive(
                     modelContext: modelContext,
                     profile: activeProfile
