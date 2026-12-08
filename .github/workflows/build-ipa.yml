@@ -33,6 +33,8 @@ jobs:
             -configuration Sideload \
             -sdk iphoneos \
             -derivedDataPath build/DerivedData \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" 2>&1 | tee build.log; then
@@ -50,6 +52,8 @@ jobs:
             -scheme LOCKIN \
             -configuration Sideload \
             -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO 2>&1 | tee test.log; then
             (grep -E "error:|FAILED" test.log || tail -n 25 test.log) | head -n 25 | while IFS= read -r line; do echo "::error::$line"; done
